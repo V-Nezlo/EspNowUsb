@@ -51,14 +51,12 @@ static bool add_peer_if_needed(const uint8_t *mac)
 	memcpy(peer.peer_addr, mac, 6);
 	peer.channel = 0;
 	peer.encrypt = false;
-	if (esp_now_add_peer(&peer) == ESP_OK)
-	{
+
+	if (esp_now_add_peer(&peer) == ESP_OK) {
 		peers[peer_count++] = peer;
 		ESP_LOGI(TAG, "Added peer %s", macToString(mac).c_str());
 		return true;
-	}
-	else
-	{
+	} else {
 		ESP_LOGE(TAG, "esp_now_add_peer failed for %s", macToString(mac).c_str());
 		return false;
 	}
@@ -70,26 +68,35 @@ static void process_usb_data(const uint8_t *data, size_t len)
 
 	if (parser.isReady()){
 		std::array<uint8_t, 6> mac{};
-		if (parser.getMac(mac))
-		{
-			const uint8_t *payload = parser.payload();
-			size_t payloadLen = parser.payloadSize();
+		if (parser.getMac(mac)) {
+			ESP_LOGI(TAG, "Message Received");
+			ESP_LOGI(TAG, "MAC: %s", macToString(mac.data()).c_str());
 
-			if (add_peer_if_needed(mac.data()))
-			{
-				esp_err_t r = esp_now_send(mac.data(), payload, payloadLen);
-				if (r != ESP_OK)
-				{
-					ESP_LOGW(TAG, "esp_now_send failed: %d", r);
+			// Пинг, надо ответить тем же
+			if (mac[0] == 0xff && mac[1] == 0xff && mac[2] == 0xff && mac[3] == 0xff && mac[4] == 0xff && mac[5] == 0xff) {
+				uint8_t packet[264];
+				ESP_LOGI(TAG, "Ping message identified");
+				size_t outLen = EspNowBinaryParser::assemblePacket(mac, data, len, packet, sizeof(packet));
+				if (outLen > 0) {
+					tinyusb_cdcacm_write_queue(kItf, packet, outLen);
+					tinyusb_cdcacm_write_flush(kItf, 0);
+				}
+			} else {
+				const uint8_t *payload = parser.payload();
+				size_t payloadLen = parser.payloadSize();
+
+				if (add_peer_if_needed(mac.data())) {
+					esp_err_t r = esp_now_send(mac.data(), payload, payloadLen);
+					if (r != ESP_OK) {
+						ESP_LOGW(TAG, "esp_now_send failed: %d", r);
+					}
 				}
 			}
 		}
-
 		parser.reset();
 	}
 
-	if (consumed < len)
-	{
+	if (consumed < len) {
 		process_usb_data(data + consumed, len - consumed);
 	}
 }
@@ -105,8 +112,7 @@ static void usb_cdc_rx_callback(int itf, cdcacm_event_t *event)
 		uint8_t buf[512];
 		size_t len = 0;
 		tinyusb_cdcacm_read((tinyusb_cdcacm_itf_t)itf, buf, sizeof(buf), &len);
-		if (len > 0)
-		{
+		if (len > 0) {
 			process_usb_data(buf, len);
 		}
 	}
@@ -165,4 +171,8 @@ extern "C" void app_main(void)
 
 	ESP_ERROR_CHECK(tusb_cdc_acm_init(&acm_cfg));
 	ESP_LOGI(TAG, "USB CDC <-> ESP-NOW binary bridge started");
+
+	while(true){
+		vTaskDelay(1000 / portTICK_PERIOD_MS);
+	}
 }

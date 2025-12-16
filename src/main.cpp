@@ -7,6 +7,7 @@ extern "C"
 #include "esp_log.h"
 #include "esp_wifi.h"
 #include "esp_now.h"
+#include "esp_mac.h"
 }
 
 #include "tinyusb.h"
@@ -69,13 +70,10 @@ static void process_usb_data(const uint8_t *data, size_t len)
 	if (parser.isReady()){
 		std::array<uint8_t, 6> mac{};
 		if (parser.getMac(mac)) {
-			ESP_LOGI(TAG, "Message Received");
-			ESP_LOGI(TAG, "MAC: %s", macToString(mac.data()).c_str());
-
 			// Пинг, надо ответить тем же
 			if (mac[0] == 0xff && mac[1] == 0xff && mac[2] == 0xff && mac[3] == 0xff && mac[4] == 0xff && mac[5] == 0xff) {
 				uint8_t packet[264];
-				ESP_LOGI(TAG, "Ping message identified");
+				ESP_LOGI(TAG, "USB: Ping message identified");
 				size_t outLen = EspNowBinaryParser::assemblePacket(mac, data, len, packet, sizeof(packet));
 				if (outLen > 0) {
 					tinyusb_cdcacm_write_queue(kItf, packet, outLen);
@@ -84,6 +82,7 @@ static void process_usb_data(const uint8_t *data, size_t len)
 			} else {
 				const uint8_t *payload = parser.payload();
 				size_t payloadLen = parser.payloadSize();
+				ESP_LOGI(TAG, "USB: Message Received, MAC: %s", macToString(mac.data()).c_str());
 
 				if (add_peer_if_needed(mac.data())) {
 					esp_err_t r = esp_now_send(mac.data(), payload, payloadLen);
@@ -124,6 +123,11 @@ static void espnow_recv_cb(const esp_now_recv_info_t *info, const uint8_t *data,
 	if (!info) {
 		return;
 	}
+
+	ESP_LOGI("NOW", "Received data from %02X:%02X:%02X:%02X:%02X:%02X, len=%d",
+			 info->src_addr[0], info->src_addr[1], info->src_addr[2],
+			 info->src_addr[3], info->src_addr[4], info->src_addr[5],
+			 data_len);
 
 	const uint8_t *mac = info->src_addr;
 	uint8_t packet[264];
@@ -171,6 +175,11 @@ extern "C" void app_main(void)
 
 	ESP_ERROR_CHECK(tusb_cdc_acm_init(&acm_cfg));
 	ESP_LOGI(TAG, "USB CDC <-> ESP-NOW binary bridge started");
+
+	uint8_t mac[6];
+	ESP_ERROR_CHECK(esp_read_mac(mac, ESP_MAC_WIFI_STA));
+	ESP_LOGI("MAC", "Wi-Fi STA MAC: %02X:%02X:%02X:%02X:%02X:%02X",
+			 mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
 
 	while(true){
 		vTaskDelay(1000 / portTICK_PERIOD_MS);
